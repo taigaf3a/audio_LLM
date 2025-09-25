@@ -244,8 +244,8 @@ class MLAudioClassifier:
         
         # Category-based classification
         category_scores = features['category_scores']
-        max_score = max(category_scores.values()) if category_scores else 0
-        max_category = max(category_scores, key=category_scores.get) if category_scores else None
+        max_score = max(category_scores.values()) if category_scores and category_scores.values() else 0
+        max_category = max(category_scores, key=lambda k: category_scores[k]) if category_scores and category_scores.values() else None
         
         # Decision thresholds
         high_confidence_threshold = 3.0
