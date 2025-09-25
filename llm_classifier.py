@@ -27,8 +27,15 @@ class LLMClassifier:
 【無効とする基準】
 1. 無言・無音（意味のあるテキストがない、短すぎる、意味不明）
 2. 行政機関との間違い（市役所、区役所、公的手続き等に関する内容）
+   ※注意：民間企業のサービス（「〜センター」「〜サービス」「〜回収」等）は行政機関ではありません
 3. 危険物の回収依頼（化学物質、有害物質、爆発物等の危険な物質の処理依頼）
 4. 買取のみの依頼（売却、査定、価格確認のみで、他のサービスを求めていない）
+
+【重要な判定ガイドライン】
+- 「日本〜センター」「〜回収センター」「〜サービス」等は通常民間企業です
+- 行政機関は「市役所」「区役所」「県庁」「〜課」「〜部」等の公的機関のみです
+- 一般的なサービス依頼（見積もり、相談、予約等）は「有効」です
+- 明確に無効基準に該当する場合のみ「無効」としてください
 
 【分析するテキスト】
 "{text}"
@@ -67,23 +74,43 @@ class LLMClassifier:
             }
         
         try:
-            # GPTに分類を依頼
-            response = self.client.chat.completions.create(
-                model="gpt-4",  # gpt-5が利用可能な場合は後で変更
-                messages=[
-                    {
-                        "role": "system",
-                        "content": "あなたは音声コンテンツの分類を行う専門のAIアシスタントです。与えられた基準に従って正確に分類してください。"
-                    },
-                    {
-                        "role": "user",
-                        "content": self.classification_prompt.format(text=text[:1000])  # 長いテキストは切り詰める
-                    }
-                ],
-                response_format={"type": "json_object"},
-                max_tokens=200,
-                temperature=0.1  # 一貫した結果のために低い温度を設定
-            )
+            # GPTに分類を依頼 - JSONをサポートするモデルを使用
+            try:
+                # 最初にgpt-4oを試す（JSONサポートあり）
+                response = self.client.chat.completions.create(
+                    model="gpt-4o",
+                    messages=[
+                        {
+                            "role": "system",
+                            "content": "あなたは音声コンテンツの分類を行う専門のAIアシスタントです。与えられた基準に従って正確に分類してください。"
+                        },
+                        {
+                            "role": "user",
+                            "content": self.classification_prompt.format(text=text[:1000])  # 長いテキストは切り詰める
+                        }
+                    ],
+                    response_format={"type": "json_object"},
+                    max_tokens=300,
+                    temperature=0.1  # 一貫した結果のために低い温度を設定
+                )
+            except Exception as model_error:
+                logger.warning(f"gpt-4o failed: {model_error}, trying fallback without JSON mode")
+                # フォールバック：JSON modeなしで試す
+                response = self.client.chat.completions.create(
+                    model="gpt-4o",
+                    messages=[
+                        {
+                            "role": "system",
+                            "content": "あなたは音声コンテンツの分類を行う専門のAIアシスタントです。与えられた基準に従って正確に分類してください。必ずJSON形式で回答してください。"
+                        },
+                        {
+                            "role": "user",
+                            "content": self.classification_prompt.format(text=text[:1000])
+                        }
+                    ],
+                    max_tokens=300,
+                    temperature=0.1
+                )
             
             # レスポンスを解析
             response_text = response.choices[0].message.content

@@ -97,7 +97,8 @@ def process_audio_files(uploaded_files):
                 # Create audio data summary with transcription info
                 audio_summary = f"Duration: {duration:.2f}s, RMS: {rms_energy:.4f}, Silence: {silence_ratio:.1%}"
                 if transcribed_text:
-                    audio_summary += f", Text: {transcribed_text[:50]}{'...' if len(transcribed_text) > 50 else ''}"
+                    # Show more text (100 characters instead of 50)
+                    audio_summary += f", Text: {transcribed_text[:100]}{'...' if len(transcribed_text) > 100 else ''}"
                     if classification == '無効' and llm_analysis:
                         # Extract reason from LLM analysis (avoiding backslash in f-string)
                         reason_text = 'LLM分析済み'
@@ -112,7 +113,9 @@ def process_audio_files(uploaded_files):
                                 pass
                         audio_summary += f", LLM判定: {reason_text}"
                 elif transcription_error:
-                    audio_summary += f", Transcription: {transcription_error}"
+                    # Sanitize transcription error to prevent API key exposure
+                    clean_error = _sanitize_error_message(transcription_error)
+                    audio_summary += f", Transcription: {clean_error}"
                 
                 # Store results
                 result = {
@@ -123,7 +126,8 @@ def process_audio_files(uploaded_files):
                     'rms_energy': rms_energy,
                     'silence_ratio': silence_ratio,
                     'transcribed_text': transcribed_text,
-                    'transcription_error': transcription_error
+                    'transcription_error': _sanitize_error_message(transcription_error) if transcription_error else None,
+                    'full_transcribed_text': transcribed_text  # Store full text for detailed view
                 }
                 
                 st.session_state.processed_files.append(result)
@@ -185,8 +189,28 @@ def display_results():
             return 'background-color: #f8d7da; color: #721c24;'
         return ''
     
-    styled_df = display_df.style.applymap(highlight_classification, subset=['判定'])
-    st.dataframe(styled_df, use_container_width=True)
+    styled_df = display_df.style.map(highlight_classification, subset=['判定'])
+    st.dataframe(styled_df, width='stretch')
+
+def _sanitize_error_message(error_message):
+    """Sanitize error messages to prevent API key exposure"""
+    if not error_message:
+        return error_message
+    
+    # Remove API key patterns
+    import re
+    sanitized = re.sub(r'sk-[a-zA-Z0-9-_]*', '[APIキー]', str(error_message))
+    sanitized = re.sub(r'API key provided: [^,}]*', 'API key provided: [非表示]', sanitized)
+    
+    # Simplify common error messages
+    if 'invalid_api_key' in sanitized or '401' in sanitized:
+        return 'APIキーエラー'
+    elif 'rate_limit' in sanitized:
+        return 'APIレート制限エラー'
+    elif 'timeout' in sanitized:
+        return 'タイムアウトエラー'
+    
+    return sanitized[:100] + '...' if len(sanitized) > 100 else sanitized
 
 def create_csv_export():
     """Create CSV data for export"""
