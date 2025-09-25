@@ -1,6 +1,7 @@
 import re
 import numpy as np
 from transcription import AudioTranscriber
+from llm_classifier import LLMClassifier
 import logging
 
 # Setup logging
@@ -19,6 +20,9 @@ class AudioClassifier:
             logger.warning(f"Transcription not available: {e}")
             self.transcriber = None
             self.transcription_enabled = False
+        
+        # Initialize LLM classifier
+        self.llm_classifier = LLMClassifier()
         
         # Keywords for different categories (in Japanese)
         self.administrative_keywords = [
@@ -163,7 +167,7 @@ class AudioClassifier:
     
     def _classify_by_transcribed_text(self, text):
         """
-        Classify audio based on transcribed text content
+        Classify audio based on transcribed text content using LLM
         
         Args:
             text: Transcribed text from audio
@@ -171,29 +175,46 @@ class AudioClassifier:
         Returns:
             str: '有効' or '無効'
         """
-        if not text or not isinstance(text, str):
-            return '有効'  # No text available, assume valid
+        if not text or not isinstance(text, str) or len(text.strip()) < 3:
+            return '無効'  # Very short or empty text is invalid
         
+        # Use LLM for classification
+        try:
+            result = self.llm_classifier.classify_text(text)
+            classification = result.get('classification', '有効')
+            reason = result.get('reason', 'LLM分析結果')
+            confidence = result.get('confidence', 0.5)
+            
+            logger.info(f"LLM classification: {classification} (信頼度: {confidence:.2f}, 理由: {reason})")
+            return classification
+            
+        except Exception as e:
+            logger.error(f"LLM classification failed: {e}")
+            # フォールバック：従来のキーワードベース判定
+            return self._fallback_keyword_classification(text)
+    
+    def _fallback_keyword_classification(self, text):
+        """LLMが利用できない場合のフォールバック分類"""
         text_lower = text.lower()
         
         # Check for administrative content in transcribed text
         if self._contains_administrative_content(text_lower):
-            logger.info(f"Administrative content detected in transcription: {text[:100]}...")
+            logger.info(f"Administrative content detected (fallback): {text[:100]}...")
             return '無効'
         
         # Check for hazardous material content in transcribed text
         if self._contains_hazardous_content(text_lower):
-            logger.info(f"Hazardous material content detected in transcription: {text[:100]}...")
+            logger.info(f"Hazardous material content detected (fallback): {text[:100]}...")
             return '無効'
         
         # Check for purchase-only content in transcribed text
         if self._contains_purchase_only_content(text_lower):
-            logger.info(f"Purchase-only content detected in transcription: {text[:100]}...")
+            logger.info(f"Purchase-only content detected (fallback): {text[:100]}...")
             return '無効'
         
         # Check for empty or meaningless content
         if self._is_meaningless_content(text_lower):
-            logger.info(f"Meaningless content detected in transcription: {text[:100]}...")
+            logger.info(f"Meaningless content detected (fallback): {text[:100]}...")
             return '無効'
         
         return '有効'
@@ -287,8 +308,17 @@ class AudioClassifier:
             transcribed_text=transcribed_text
         )
         
+        # Get detailed LLM analysis if available
+        llm_analysis = ""
+        if transcribed_text and classification == '無効':
+            try:
+                llm_analysis = self.llm_classifier.get_detailed_analysis(transcribed_text)
+            except Exception as e:
+                logger.warning(f"Failed to get LLM analysis: {e}")
+        
         return {
             'classification': classification,
             'transcribed_text': transcribed_text,
-            'transcription_error': transcription_error
+            'transcription_error': transcription_error,
+            'llm_analysis': llm_analysis
         }

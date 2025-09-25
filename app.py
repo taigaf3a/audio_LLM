@@ -92,11 +92,25 @@ def process_audio_files(uploaded_files):
                 classification = classification_result['classification']
                 transcribed_text = classification_result['transcribed_text']
                 transcription_error = classification_result['transcription_error']
+                llm_analysis = classification_result.get('llm_analysis', '')
                 
                 # Create audio data summary with transcription info
                 audio_summary = f"Duration: {duration:.2f}s, RMS: {rms_energy:.4f}, Silence: {silence_ratio:.1%}"
                 if transcribed_text:
                     audio_summary += f", Text: {transcribed_text[:50]}{'...' if len(transcribed_text) > 50 else ''}"
+                    if classification == '無効' and llm_analysis:
+                        # Extract reason from LLM analysis (avoiding backslash in f-string)
+                        reason_text = 'LLM分析済み'
+                        if '理由: ' in llm_analysis:
+                            try:
+                                reason_parts = llm_analysis.split('理由: ')
+                                if len(reason_parts) > 1:
+                                    newline_char = '\n'  # Define newline separately
+                                    reason_line = reason_parts[1].split(newline_char)[0]
+                                    reason_text = reason_line
+                            except (IndexError, AttributeError):
+                                pass
+                        audio_summary += f", LLM判定: {reason_text}"
                 elif transcription_error:
                     audio_summary += f", Transcription: {transcription_error}"
                 
