@@ -80,16 +80,25 @@ def process_audio_files(uploaded_files):
                 rms_energy = processor.calculate_rms_energy(audio_data)
                 silence_ratio = processor.detect_silence_ratio(audio_data, sample_rate)
                 
-                # Create audio data summary
-                audio_summary = f"Duration: {duration:.2f}s, RMS: {rms_energy:.4f}, Silence: {silence_ratio:.1%}"
-                
-                # Classify the file
-                classification = classifier.classify_audio(
+                # Classify the file with transcription enhancement
+                classification_result = classifier.get_transcription_and_classify(
                     filename=uploaded_file.name,
                     audio_data=audio_data,
                     sample_rate=sample_rate,
-                    silence_ratio=silence_ratio
+                    silence_ratio=silence_ratio,
+                    temp_file_path=tmp_file_path
                 )
+                
+                classification = classification_result['classification']
+                transcribed_text = classification_result['transcribed_text']
+                transcription_error = classification_result['transcription_error']
+                
+                # Create audio data summary with transcription info
+                audio_summary = f"Duration: {duration:.2f}s, RMS: {rms_energy:.4f}, Silence: {silence_ratio:.1%}"
+                if transcribed_text:
+                    audio_summary += f", Text: {transcribed_text[:50]}{'...' if len(transcribed_text) > 50 else ''}"
+                elif transcription_error:
+                    audio_summary += f", Transcription: {transcription_error}"
                 
                 # Store results
                 result = {
@@ -98,7 +107,9 @@ def process_audio_files(uploaded_files):
                     'classification': classification,
                     'duration': duration,
                     'rms_energy': rms_energy,
-                    'silence_ratio': silence_ratio
+                    'silence_ratio': silence_ratio,
+                    'transcribed_text': transcribed_text,
+                    'transcription_error': transcription_error
                 }
                 
                 st.session_state.processed_files.append(result)

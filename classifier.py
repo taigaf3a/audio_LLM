@@ -1,31 +1,49 @@
 import re
 import numpy as np
+from transcription import AudioTranscriber
+import logging
+
+# Setup logging
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 class AudioClassifier:
     """Classifies audio files based on content and characteristics"""
     
     def __init__(self):
+        # Initialize transcriber
+        try:
+            self.transcriber = AudioTranscriber()
+            self.transcription_enabled = True
+        except Exception as e:
+            logger.warning(f"Transcription not available: {e}")
+            self.transcriber = None
+            self.transcription_enabled = False
+        
         # Keywords for different categories (in Japanese)
         self.administrative_keywords = [
             '行政', '市役所', '区役所', '役場', '公務員', '手続き', '申請',
-            '届出', '証明書', '住民票', '戸籍', '税金', '市税', '区税'
+            '届出', '証明書', '住民票', '戸籍', '税金', '市税', '区税',
+            '公共', '自治体', '窓口', '行政サービス', '市民課', '区民課'
         ]
         
         self.hazardous_keywords = [
             '危険物', '化学物質', '有害', '毒性', '爆発物', '可燃物',
-            '腐食性', '放射性', '医療廃棄物', '感染性', '農薬', '殺虫剤'
+            '腐食性', '放射性', '医療廃棄物', '感染性', '農薬', '殺虫剤',
+            '薬品', '毒物', '劇物', '化学薬品', '有毒', '危険'
         ]
         
         self.purchase_only_keywords = [
             '買取のみ', '買取だけ', '売却のみ', '購入希望', '買い取り専門',
-            '査定のみ', '見積もりのみ', '価格確認のみ'
+            '査定のみ', '見積もりのみ', '価格確認のみ', '売りたい',
+            '買い取って', '査定して', 'いくら', '値段', '価格'
         ]
         
         # Silence thresholds
         self.high_silence_threshold = 0.7  # 70% silence = invalid
         self.low_energy_threshold = 0.005   # Very low energy = likely invalid
     
-    def classify_audio(self, filename, audio_data, sample_rate, silence_ratio):
+    def classify_audio(self, filename, audio_data, sample_rate, silence_ratio, transcribed_text=None):
         """
         Classify audio file as valid (有効) or invalid (無効)
         
@@ -58,6 +76,12 @@ class AudioClassifier:
         # Check audio characteristics for additional validation
         if self._has_invalid_audio_characteristics(audio_data, sample_rate):
             return '無効'
+        
+        # Enhanced classification using transcribed text
+        if transcribed_text and self.transcription_enabled:
+            text_classification = self._classify_by_transcribed_text(transcribed_text)
+            if text_classification == '無効':
+                return '無効'
         
         # If none of the invalid criteria are met, classify as valid
         return '有効'
@@ -136,3 +160,135 @@ class AudioClassifier:
             reasons.append(f"Invalid audio characteristics (duration: {duration:.2f}s)")
         
         return reasons if reasons else ["Valid audio file"]
+    
+    def _classify_by_transcribed_text(self, text):
+        """
+        Classify audio based on transcribed text content
+        
+        Args:
+            text: Transcribed text from audio
+            
+        Returns:
+            str: '有効' or '無効'
+        """
+        if not text or not isinstance(text, str):
+            return '有効'  # No text available, assume valid
+        
+        text_lower = text.lower()
+        
+        # Check for administrative content in transcribed text
+        if self._contains_administrative_content(text_lower):
+            logger.info(f"Administrative content detected in transcription: {text[:100]}...")
+            return '無効'
+        
+        # Check for hazardous material content in transcribed text
+        if self._contains_hazardous_content(text_lower):
+            logger.info(f"Hazardous material content detected in transcription: {text[:100]}...")
+            return '無効'
+        
+        # Check for purchase-only content in transcribed text
+        if self._contains_purchase_only_content(text_lower):
+            logger.info(f"Purchase-only content detected in transcription: {text[:100]}...")
+            return '無効'
+        
+        # Check for empty or meaningless content
+        if self._is_meaningless_content(text_lower):
+            logger.info(f"Meaningless content detected in transcription: {text[:100]}...")
+            return '無効'
+        
+        return '有効'
+    
+    def _is_meaningless_content(self, text):
+        """
+        Check if transcribed text contains meaningless or invalid content
+        """
+        # Very short text (likely noise or error)
+        if len(text.strip()) < 5:
+            return True
+        
+        # Common meaningless phrases that might indicate transcription errors
+        meaningless_patterns = [
+            r'^[あうえおんー]+$',  # Only vowels and prolonged sounds
+            r'^[。、・\s]+$',      # Only punctuation and spaces
+            r'^\d+$',            # Only numbers
+            r'^[a-z\s]+$'        # Only English letters (might indicate wrong language detection)
+        ]
+        
+        for pattern in meaningless_patterns:
+            if re.match(pattern, text.strip()):
+                return True
+        
+        # Check for repeated characters (might indicate noise)
+        if self._has_excessive_repetition(text):
+            return True
+        
+        return False
+    
+    def _has_excessive_repetition(self, text, threshold=0.7):
+        """
+        Check if text has excessive character repetition (might indicate noise)
+        """
+        if len(text) < 10:
+            return False
+        
+        # Count character frequencies
+        char_count = {}
+        for char in text:
+            if char.isalpha():  # Only count alphabetic characters
+                char_count[char] = char_count.get(char, 0) + 1
+        
+        if not char_count:
+            return True
+        
+        # Check if any single character dominates the text
+        total_chars = sum(char_count.values())
+        max_frequency = max(char_count.values())
+        repetition_ratio = max_frequency / total_chars
+        
+        return repetition_ratio > threshold
+    
+    def get_transcription_and_classify(self, filename, audio_data, sample_rate, silence_ratio, temp_file_path=None):
+        """
+        Get transcription and perform enhanced classification
+        
+        Args:
+            filename: Original filename
+            audio_data: Audio data array
+            sample_rate: Sample rate
+            silence_ratio: Ratio of silence in audio
+            temp_file_path: Path to temporary file for transcription
+            
+        Returns:
+            dict: Contains classification result and transcription
+        """
+        transcribed_text = ""
+        transcription_error = None
+        
+        # Perform transcription if enabled and file path available
+        if self.transcription_enabled and self.transcriber and temp_file_path:
+            try:
+                transcription_result = self.transcriber.transcribe_audio(temp_file_path, language="ja")
+                
+                if transcription_result.get('error'):
+                    transcription_error = transcription_result['error']
+                else:
+                    transcribed_text = transcription_result.get('text', '')
+                    
+            except Exception as e:
+                logger.error(f"Transcription failed: {str(e)}")
+                transcription_error = f"音声認識エラー: {str(e)}"
+        
+        # Perform classification with transcription
+        classification = self.classify_audio(
+            filename=filename,
+            audio_data=audio_data,
+            sample_rate=sample_rate,
+            silence_ratio=silence_ratio,
+            transcribed_text=transcribed_text
+        )
+        
+        return {
+            'classification': classification,
+            'transcribed_text': transcribed_text,
+            'transcription_error': transcription_error
+        }
