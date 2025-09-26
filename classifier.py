@@ -199,22 +199,22 @@ class AudioClassifier:
         
         # Check for administrative content in transcribed text
         if self._contains_administrative_content(text_lower):
-            logger.info(f"Administrative content detected (fallback): {text[:100]}...")
+            logger.info(f"Administrative content detected (fallback): {text}")
             return '無効'
         
         # Check for hazardous material content in transcribed text
         if self._contains_hazardous_content(text_lower):
-            logger.info(f"Hazardous material content detected (fallback): {text[:100]}...")
+            logger.info(f"Hazardous material content detected (fallback): {text}")
             return '無効'
         
         # Check for purchase-only content in transcribed text
         if self._contains_purchase_only_content(text_lower):
-            logger.info(f"Purchase-only content detected (fallback): {text[:100]}...")
+            logger.info(f"Purchase-only content detected (fallback): {text}")
             return '無効'
         
         # Check for empty or meaningless content
         if self._is_meaningless_content(text_lower):
-            logger.info(f"Meaningless content detected (fallback): {text[:100]}...")
+            logger.info(f"Meaningless content detected (fallback): {text}")
             return '無効'
         
         return '有効'

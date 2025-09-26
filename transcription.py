@@ -112,11 +112,14 @@ class AudioTranscriber:
   3. 有害物質・危険物の回収依頼
   4. 購入のみの問い合わせ
 
-## 出力形式:
-転写文: [音声内容を記号化せずそのまま]
-分類: [有効 または 無効]
-理由: [分類の根拠]
-信頼度: [0.0-1.0]"""
+以下のJSON形式で回答してください：
+{{
+    "transcribed_text": "音声の正確な転写テキスト",
+    "classification": "有効または無効",
+    "reason": "判定理由を日本語で簡潔に説明",
+    "category": "該当する場合のカテゴリ（silence/administrative/hazardous/purchase_only/valid）",
+    "confidence": 0.0-1.0の信頼度スコア
+}}"""
                             },
                             {
                                 "type": "input_audio",
@@ -128,7 +131,7 @@ class AudioTranscriber:
                         ]
                     }
                 ],
-                max_tokens=1000,
+                max_tokens=4000,
                 temperature=0.0
             )
             
@@ -143,8 +146,8 @@ class AudioTranscriber:
                     'error': 'GPT-4oから空のレスポンス'
                 }
             
-            # 自然言語レスポンスを解析
-            logger.info(f"GPT-4o raw response: {response_text[:200]}...")
+            # JSONレスポンスを解析
+            logger.info(f"GPT-4o raw response: {response_text}")
             
             # レスポンスから情報を抽出
             transcribed_text = ""
@@ -153,58 +156,54 @@ class AudioTranscriber:
             confidence = 0.0
             
             try:
-                # 転写文を抽出
-                if "転写文:" in response_text:
-                    transcribed_start = response_text.find("転写文:") + 4
-                    transcribed_end = response_text.find("分類:", transcribed_start)
-                    if transcribed_end == -1:
-                        transcribed_end = response_text.find("\n", transcribed_start)
-                    if transcribed_end == -1:
-                        transcribed_end = len(response_text)
-                    transcribed_text = response_text[transcribed_start:transcribed_end].strip()
+                # JSONとして解析を試行
+                import json
+                import re
                 
-                # 分類を抽出
-                if "分類:" in response_text:
-                    classification_start = response_text.find("分類:") + 3
-                    classification_end = response_text.find("理由:", classification_start)
-                    if classification_end == -1:
-                        classification_end = response_text.find("\n", classification_start)
-                    if classification_end == -1:
-                        classification_end = len(response_text)
-                    classification_text = response_text[classification_start:classification_end].strip()
-                    
-                    if "有効" in classification_text:
-                        classification = "有効"
-                    elif "無効" in classification_text:
-                        classification = "無効"
+                # JSON部分を抽出（```json``` に囲まれている場合があるため）
+                json_match = re.search(r'```json\s*(\{.*?\})\s*```', response_text, re.DOTALL)
+                if json_match:
+                    json_text = json_match.group(1)
+                else:
+                    # 直接JSONを探す
+                    json_match = re.search(r'\{.*?\}', response_text, re.DOTALL)
+                    if json_match:
+                        json_text = json_match.group(0)
+                    else:
+                        json_text = response_text
                 
-                # 理由を抽出
-                if "理由:" in response_text:
-                    reason_start = response_text.find("理由:") + 3
-                    reason_end = response_text.find("信頼度:", reason_start)
-                    if reason_end == -1:
-                        reason_end = response_text.find("\n", reason_start)
-                    if reason_end == -1:
-                        reason_end = len(response_text)
-                    reason = response_text[reason_start:reason_end].strip()
+                # JSONを解析
+                response_data = json.loads(json_text)
                 
-                # 信頼度を抽出
-                if "信頼度:" in response_text:
-                    confidence_start = response_text.find("信頼度:") + 4
-                    confidence_text = response_text[confidence_start:confidence_start+10].strip()
-                    # 数値部分を抽出
-                    import re
-                    confidence_match = re.search(r'(\d+\.?\d*)', confidence_text)
-                    if confidence_match:
-                        confidence_val = float(confidence_match.group(1))
-                        # 1.0より大きい場合は％表示として扱う
-                        if confidence_val > 1.0:
-                            confidence = confidence_val / 100.0
-                        else:
-                            confidence = confidence_val
+                transcribed_text = response_data.get('transcribed_text', '')
+                classification = response_data.get('classification', '無効')
+                reason = response_data.get('reason', '解析失敗')
+                confidence = float(response_data.get('confidence', 0.0))
+                
+                # 分類の正規化
+                if classification not in ['有効', '無効']:
+                    if '有効' in classification or 'valid' in classification.lower():
+                        classification = '有効'
+                    else:
+                        classification = '無効'
+                        
+            except json.JSONDecodeError as e:
+                logger.warning(f"JSON解析失敗、フォールバック解析を試行: {e}")
+                # フォールバック：自然言語解析
+                if "転写" in response_text or "テキスト" in response_text:
+                    lines = response_text.split('\n')
+                    for line in lines:
+                        if any(word in line for word in ['転写', 'テキスト', 'transcribed']):
+                            transcribed_text = line.split(':', 1)[-1].strip()
+                            break
+                
+                if "有効" in response_text:
+                    classification = "有効"
+                elif "無効" in response_text:
+                    classification = "無効"
                 
                 logger.info(f"GPT-4o audio processing successful")
-                logger.info(f"Transcribed text: {transcribed_text[:100]}...")
+                logger.info(f"Transcribed text: {transcribed_text}")
                 logger.info(f"Classification: {classification} (信頼度: {confidence:.2f})")
                 
                 return {
@@ -375,7 +374,7 @@ class AudioTranscriber:
                 logger.info(f"Audio duration: {response.duration:.2f} seconds")
             
             logger.info(f"Transcription successful. Text length: {len(transcribed_text)}")
-            logger.info(f"Transcribed text preview: {transcribed_text[:100]}..." if len(transcribed_text) > 100 else f"Full transcribed text: {transcribed_text}")
+            logger.info(f"Full transcribed text: {transcribed_text}")
             
             return {
                 'text': transcribed_text,
@@ -534,7 +533,7 @@ class AudioTranscriber:
             full_text = " ".join(transcribed_parts)
             
             logger.info(f"Chunked transcription complete. Total text length: {len(full_text)}")
-            logger.info(f"Combined text preview: {full_text[:200]}..." if len(full_text) > 200 else f"Full text: {full_text}")
+            logger.info(f"Full combined text: {full_text}")
             
             return {
                 'text': full_text,
