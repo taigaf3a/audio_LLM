@@ -57,12 +57,25 @@ class AudioTranscriber:
                     model="whisper-1",
                     file=audio_file,
                     language=language,
-                    response_format="text"
+                    response_format="verbose_json",
+                    temperature=0.0  # 一貫性のある結果を得るため
                 )
             
-            transcribed_text = response.strip() if response else ""
+            # verbose_json形式からテキストを抽出
+            if hasattr(response, 'text'):
+                transcribed_text = response.text.strip() if response.text else ""
+            else:
+                # 辞書形式の場合
+                transcribed_text = response.get('text', '').strip() if isinstance(response, dict) else str(response).strip()
+            
+            # セグメント情報をログに出力（デバッグ用）
+            if hasattr(response, 'segments') and response.segments:
+                logger.info(f"Found {len(response.segments)} segments in transcription")
+                total_duration = sum(seg.get('end', 0) - seg.get('start', 0) for seg in response.segments if isinstance(seg, dict))
+                logger.info(f"Total transcribed duration: {total_duration:.2f} seconds")
             
             logger.info(f"Transcription successful. Text length: {len(transcribed_text)}")
+            logger.info(f"Transcribed text preview: {transcribed_text[:100]}..." if len(transcribed_text) > 100 else f"Full transcribed text: {transcribed_text}")
             
             return {
                 'text': transcribed_text,
