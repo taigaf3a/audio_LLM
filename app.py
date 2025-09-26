@@ -38,14 +38,14 @@ def main():
             
             # Export to CSV section
             st.header("Export Results")
-            if st.button("Download CSV", type="secondary"):
-                csv_data = create_csv_export()
-                st.download_button(
-                    label="Download CSV File",
-                    data=csv_data,
-                    file_name="audio_classification_results.csv",
-                    mime="text/csv"
-                )
+            csv_data = create_csv_export()
+            st.download_button(
+                label="Download CSV File",
+                data=csv_data,
+                file_name="audio_classification_results.csv",
+                mime="text/csv",
+                type="secondary"
+            )
 
 def process_audio_files(uploaded_files):
     """Process uploaded audio files and classify them"""
