@@ -58,7 +58,8 @@ class AudioTranscriber:
                     file=audio_file,
                     language=language,
                     response_format="verbose_json",
-                    temperature=0.0  # 一貫性のある結果を得るため
+                    temperature=0.0,  # 一貫性のある結果を得るため
+                    prompt="これは日本語の電話会議録音です。不用品回収サービス、見積もり、予約、キャンセルに関する会話です。"  # 文脈を提供
                 )
             
             # verbose_json形式からテキストを抽出
@@ -71,8 +72,26 @@ class AudioTranscriber:
             # セグメント情報をログに出力（デバッグ用）
             if hasattr(response, 'segments') and response.segments:
                 logger.info(f"Found {len(response.segments)} segments in transcription")
-                total_duration = sum(seg.get('end', 0) - seg.get('start', 0) for seg in response.segments if isinstance(seg, dict))
+                total_duration = 0
+                for seg in response.segments:
+                    if hasattr(seg, 'end') and hasattr(seg, 'start'):
+                        total_duration += seg.end - seg.start
+                    elif isinstance(seg, dict):
+                        total_duration += seg.get('end', 0) - seg.get('start', 0)
                 logger.info(f"Total transcribed duration: {total_duration:.2f} seconds")
+                
+                # セグメントの信頼度スコアもログ出力（利用可能な場合）
+                if len(response.segments) > 0:
+                    first_seg = response.segments[0]
+                    if hasattr(first_seg, 'avg_logprob'):
+                        avg_confidence = sum(seg.avg_logprob for seg in response.segments if hasattr(seg, 'avg_logprob')) / len(response.segments)
+                        logger.info(f"Average segment confidence: {avg_confidence:.3f}")
+            
+            # 全体の信頼度情報もログ出力
+            if hasattr(response, 'language'):
+                logger.info(f"Detected language: {response.language}")
+            if hasattr(response, 'duration'):
+                logger.info(f"Audio duration: {response.duration:.2f} seconds")
             
             logger.info(f"Transcription successful. Text length: {len(transcribed_text)}")
             logger.info(f"Transcribed text preview: {transcribed_text[:100]}..." if len(transcribed_text) > 100 else f"Full transcribed text: {transcribed_text}")
