@@ -83,36 +83,124 @@ class AudioTranscriber:
             elif file_ext in ['.webm']:
                 audio_format = "webm"
             
-            # GPT-4o音声入力APIを呼び出し（正しい形式）
-            response = self.client.chat.completions.create(
-                model="gpt-4o-audio-preview",
-                modalities=["text"],  # テキスト出力のみ
-                messages=[
-                    {
-                        "role": "system",
-                        "content": system_prompt
-                    },
-                    {
-                        "role": "user",
-                        "content": [
+            # GPT-4o音声入力APIを呼び出し（複数アプローチを試行）
+            response = None
+            last_error = None
+            
+            # 方法1: beta.chat.completions.parse
+            try:
+                logger.info("Trying beta.chat.completions.parse...")
+                response = self.client.beta.chat.completions.parse(
+                    model="gpt-4o-audio-preview",
+                    modalities=["text"],
+                    messages=[
+                        {
+                            "role": "system",
+                            "content": system_prompt
+                        },
+                        {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": user_prompt
+                                },
+                                {
+                                    "type": "input_audio",
+                                    "input_audio": {
+                                        "data": audio_base64,
+                                        "format": audio_format
+                                    }
+                                }
+                            ]
+                        }
+                    ],
+                    response_format={"type": "json_object"},
+                    max_tokens=1000,
+                    temperature=0.0
+                )
+                logger.info("Beta API call successful")
+            except Exception as e:
+                logger.warning(f"Beta API failed: {e}")
+                last_error = e
+                
+                # 方法2: 通常のchat.completions.create
+                try:
+                    logger.info("Trying standard chat.completions.create...")
+                    response = self.client.chat.completions.create(
+                        model="gpt-4o-audio-preview",
+                        modalities=["text"],
+                        messages=[
                             {
-                                "type": "text",
-                                "text": user_prompt
+                                "role": "system",
+                                "content": system_prompt
                             },
                             {
-                                "type": "input_audio",
-                                "input_audio": {
-                                    "data": audio_base64,
-                                    "format": audio_format
-                                }
+                                "role": "user",
+                                "content": [
+                                    {
+                                        "type": "text",
+                                        "text": user_prompt
+                                    },
+                                    {
+                                        "type": "input_audio",
+                                        "input_audio": {
+                                            "data": audio_base64,
+                                            "format": audio_format
+                                        }
+                                    }
+                                ]
                             }
-                        ]
-                    }
-                ],
-                response_format={"type": "json_object"},  # JSON形式を強制
-                max_tokens=1000,
-                temperature=0.0
-            )
+                        ],
+                        response_format={"type": "json_object"},
+                        max_tokens=1000,
+                        temperature=0.0
+                    )
+                    logger.info("Standard API call successful")
+                except Exception as e2:
+                    logger.error(f"Standard API also failed: {e2}")
+                    last_error = e2
+                    
+                    # 方法3: gpt-4oモデル名を試行
+                    try:
+                        logger.info("Trying gpt-4o model...")
+                        response = self.client.chat.completions.create(
+                            model="gpt-4o",
+                            modalities=["text"],
+                            messages=[
+                                {
+                                    "role": "system",
+                                    "content": system_prompt
+                                },
+                                {
+                                    "role": "user",
+                                    "content": [
+                                        {
+                                            "type": "text",
+                                            "text": user_prompt
+                                        },
+                                        {
+                                            "type": "input_audio",
+                                            "input_audio": {
+                                                "data": audio_base64,
+                                                "format": audio_format
+                                            }
+                                        }
+                                    ]
+                                }
+                            ],
+                            response_format={"type": "json_object"},
+                            max_tokens=1000,
+                            temperature=0.0
+                        )
+                        logger.info("gpt-4o model call successful")
+                    except Exception as e3:
+                        logger.error(f"gpt-4o model also failed: {e3}")
+                        last_error = e3
+                        raise Exception(f"All GPT-4o approaches failed. Last error: {e3}")
+            
+            if not response:
+                raise Exception(f"No successful API response. Last error: {last_error}")
             
             # レスポンスを解析
             response_text = response.choices[0].message.content
@@ -179,7 +267,7 @@ class AudioTranscriber:
 
     def transcribe_audio(self, audio_file_path, language="ja"):
         """
-        Transcribe audio file using GPT-4o audio input (preferred) or fallback to Whisper
+        Transcribe audio file using GPT-4o audio input ONLY (Whisper disabled per user request)
         
         Args:
             audio_file_path: Path to the audio file
@@ -188,19 +276,37 @@ class AudioTranscriber:
         Returns:
             dict: Contains 'text' and 'language' fields
         """
-        # 優先的にGPT-4o音声入力を使用
-        if self.use_gpt4o_audio:
-            try:
-                result = self.transcribe_with_gpt4o_audio(audio_file_path, language)
-                if result and not result.get('error'):
-                    return result
-                else:
-                    logger.warning("GPT-4o audio failed, falling back to Whisper")
-            except Exception as e:
-                logger.warning(f"GPT-4o audio failed: {e}, falling back to Whisper")
+        # GPT-4o音声入力のみを使用（Whisperフォールバック無効）
+        logger.info(f"Using GPT-4o audio processing ONLY for: {audio_file_path}")
         
-        # Whisperフォールバック
-        return self._transcribe_with_whisper(audio_file_path, language)
+        try:
+            result = self.transcribe_with_gpt4o_audio(audio_file_path, language)
+            if result:
+                return result
+            else:
+                logger.error("GPT-4o audio returned empty result")
+                return {
+                    'text': '',
+                    'language': language,
+                    'error': 'GPT-4o音声処理が空の結果を返しました',
+                    'classification': '無効',
+                    'reason': 'GPT-4o音声処理失敗',
+                    'category': 'error',
+                    'confidence': 0.0,
+                    'method': 'gpt-4o-audio-failed'
+                }
+        except Exception as e:
+            logger.error(f"GPT-4o audio processing failed: {e}")
+            return {
+                'text': '',
+                'language': language,
+                'error': f'GPT-4o音声処理エラー: {str(e)}',
+                'classification': '無効',
+                'reason': f'GPT-4o音声処理エラー: {str(e)}',
+                'category': 'error',
+                'confidence': 0.0,
+                'method': 'gpt-4o-audio-failed'
+            }
     
     def _transcribe_with_whisper(self, audio_file_path, language="ja"):
         """
