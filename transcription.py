@@ -87,7 +87,7 @@ class AudioTranscriber:
             logger.info("Using GPT-4o audio input with correct API structure...")
             response = self.client.chat.completions.create(
                 model="gpt-4o-audio-preview",
-                modalities=["text", "audio"],  # 両方のモダリティを指定
+                modalities=["text"],  # テキスト出力のみ指定（音声出力は不要）
                 messages=[
                     {
                         "role": "user",
