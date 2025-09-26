@@ -2,6 +2,7 @@ import os
 import tempfile
 from openai import OpenAI
 import logging
+from pydub import AudioSegment
 
 # Setup logging
 logging.basicConfig(level=logging.INFO)
@@ -35,11 +36,8 @@ class AudioTranscriber:
             # Check file size (Whisper has a 25MB limit)
             file_size = os.path.getsize(audio_file_path)
             if file_size > 25 * 1024 * 1024:  # 25MB
-                return {
-                    'text': '',
-                    'language': language,
-                    'error': 'ファイルサイズが25MBを超えています'
-                }
+                logger.info("Large file detected, attempting chunked transcription")
+                return self._transcribe_chunked(audio_file_path, language)
             
             # Check file extension
             file_ext = os.path.splitext(audio_file_path)[1].lower()
@@ -50,16 +48,37 @@ class AudioTranscriber:
                     'error': f'サポートされていないファイル形式: {file_ext}'
                 }
             
+            # Check audio duration and use chunking for long files
+            try:
+                audio_segment = AudioSegment.from_file(audio_file_path)
+                duration_minutes = len(audio_segment) / 1000 / 60  # Convert to minutes
+                
+                if duration_minutes > 2:  # 2分以上の場合はチャンク処理
+                    logger.info(f"Long audio detected ({duration_minutes:.1f} minutes), using chunked transcription")
+                    return self._transcribe_chunked(audio_file_path, language)
+                    
+            except Exception as e:
+                logger.warning(f"Could not check audio duration: {e}, proceeding with normal transcription")
+            
             logger.info(f"Transcribing audio file: {audio_file_path}")
             
             with open(audio_file_path, 'rb') as audio_file:
+                # より詳細で具体的なプロンプトを使用
+                context_prompt = (
+                    "これは日本語の電話会話録音です。不用品回収業者と顧客の間の会話で、"
+                    "見積もり、予約、キャンセル、住所確認、料金案内などについて話しています。"
+                    "登場人物：オペレーター（丁寧語使用）、顧客。"
+                    "会社名：日本不用品回収センター、扶養品回収センターなど。"
+                    "よくある単語：かしこまりました、ありがとうございます、失礼いたします"
+                )
+                
                 response = self.client.audio.transcriptions.create(
                     model="whisper-1",
                     file=audio_file,
                     language=language,
                     response_format="verbose_json",
                     temperature=0.0,  # 一貫性のある結果を得るため
-                    prompt="これは日本語の電話会議録音です。不用品回収サービス、見積もり、予約、キャンセルに関する会話です。"  # 文脈を提供
+                    prompt=context_prompt
                 )
             
             # verbose_json形式からテキストを抽出
@@ -174,3 +193,97 @@ class AudioTranscriber:
             return True
             
         return False
+    
+    def _transcribe_chunked(self, audio_file_path, language="ja", chunk_duration_ms=90000):
+        """
+        長い音声ファイルを小さなチャンクに分割して転写精度を向上させる
+        
+        Args:
+            audio_file_path: 音声ファイルのパス
+            language: 言語コード
+            chunk_duration_ms: チャンクの長さ（ミリ秒、デフォルト90秒）
+            
+        Returns:
+            dict: 転写結果
+        """
+        try:
+            logger.info("Starting chunked transcription")
+            
+            # 音声ファイルを読み込み
+            audio_segment = AudioSegment.from_file(audio_file_path)
+            total_duration = len(audio_segment)
+            
+            logger.info(f"Audio duration: {total_duration/1000:.1f} seconds, splitting into {chunk_duration_ms/1000:.0f}s chunks")
+            
+            # チャンクに分割
+            chunks = []
+            for start_ms in range(0, total_duration, chunk_duration_ms):
+                end_ms = min(start_ms + chunk_duration_ms, total_duration)
+                chunk = audio_segment[start_ms:end_ms]
+                chunks.append((start_ms, end_ms, chunk))
+            
+            logger.info(f"Split audio into {len(chunks)} chunks")
+            
+            # 各チャンクを転写
+            transcribed_parts = []
+            context_prompt = (
+                "これは日本語の電話会話録音です。不用品回収業者と顧客の間の会話で、"
+                "見積もり、予約、キャンセル、住所確認、料金案内などについて話しています。"
+                "登場人物：オペレーター（丁寧語使用）、顧客。"
+                "会社名：日本不用品回収センター、扶養品回収センターなど。"
+                "よくある単語：かしこまりました、ありがとうございます、失礼いたします"
+            )
+            
+            for i, (start_ms, end_ms, chunk) in enumerate(chunks):
+                logger.info(f"Transcribing chunk {i+1}/{len(chunks)} ({start_ms/1000:.1f}s - {end_ms/1000:.1f}s)")
+                
+                # チャンクを一時ファイルに保存
+                with tempfile.NamedTemporaryFile(delete=False, suffix='.wav') as tmp_chunk_file:
+                    chunk.export(tmp_chunk_file.name, format="wav")
+                    tmp_chunk_path = tmp_chunk_file.name
+                
+                try:
+                    # チャンクを転写
+                    with open(tmp_chunk_path, 'rb') as chunk_file:
+                        response = self.client.audio.transcriptions.create(
+                            model="whisper-1",
+                            file=chunk_file,
+                            language=language,
+                            response_format="text",
+                            temperature=0.0,
+                            prompt=context_prompt
+                        )
+                    
+                    chunk_text = response.strip() if response else ""
+                    if chunk_text:
+                        transcribed_parts.append(chunk_text)
+                        logger.info(f"Chunk {i+1} transcribed: {len(chunk_text)} characters")
+                    else:
+                        logger.warning(f"Chunk {i+1} produced empty transcription")
+                        
+                finally:
+                    # 一時ファイルを削除
+                    try:
+                        os.unlink(tmp_chunk_path)
+                    except:
+                        pass
+            
+            # 転写結果を結合
+            full_text = " ".join(transcribed_parts)
+            
+            logger.info(f"Chunked transcription complete. Total text length: {len(full_text)}")
+            logger.info(f"Combined text preview: {full_text[:200]}..." if len(full_text) > 200 else f"Full text: {full_text}")
+            
+            return {
+                'text': full_text,
+                'language': language,
+                'error': None
+            }
+            
+        except Exception as e:
+            logger.error(f"Chunked transcription failed: {str(e)}")
+            return {
+                'text': '',
+                'language': language,
+                'error': f'チャンク転写エラー: {str(e)}'
+            }
