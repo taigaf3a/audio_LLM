@@ -83,124 +83,46 @@ class AudioTranscriber:
             elif file_ext in ['.webm']:
                 audio_format = "webm"
             
-            # GPT-4o音声入力APIを呼び出し（複数アプローチを試行）
-            response = None
-            last_error = None
-            
-            # 方法1: beta.chat.completions.parse
-            try:
-                logger.info("Trying beta.chat.completions.parse...")
-                response = self.client.beta.chat.completions.parse(
-                    model="gpt-4o-audio-preview",
-                    modalities=["text"],
-                    messages=[
-                        {
-                            "role": "system",
-                            "content": system_prompt
-                        },
-                        {
-                            "role": "user",
-                            "content": [
-                                {
-                                    "type": "text",
-                                    "text": user_prompt
-                                },
-                                {
-                                    "type": "input_audio",
-                                    "input_audio": {
-                                        "data": audio_base64,
-                                        "format": audio_format
-                                    }
-                                }
-                            ]
-                        }
-                    ],
-                    response_format={"type": "json_object"},
-                    max_tokens=1000,
-                    temperature=0.0
-                )
-                logger.info("Beta API call successful")
-            except Exception as e:
-                logger.warning(f"Beta API failed: {e}")
-                last_error = e
-                
-                # 方法2: 通常のchat.completions.create
-                try:
-                    logger.info("Trying standard chat.completions.create...")
-                    response = self.client.chat.completions.create(
-                        model="gpt-4o-audio-preview",
-                        modalities=["text"],
-                        messages=[
+            # GPT-4o音声入力APIを呼び出し（正しい実装）
+            logger.info("Using GPT-4o audio input with correct API structure...")
+            response = self.client.chat.completions.create(
+                model="gpt-4o-audio-preview",
+                modalities=["text", "audio"],  # 両方のモダリティを指定
+                messages=[
+                    {
+                        "role": "user",
+                        "content": [
                             {
-                                "role": "system",
-                                "content": system_prompt
+                                "type": "text",
+                                "text": f"""以下の音声を転写し、内容を分析して分類してください。
+
+## 分析基準:
+- 有効: 通常の不用品回収サービス依頼
+- 無効: 以下のいずれかに該当
+  1. 無音・雑音のみ
+  2. 管理業務・事務的な内容
+  3. 有害物質・危険物の回収依頼
+  4. 購入のみの問い合わせ
+
+## 出力形式:
+転写文: [音声の転写内容]
+分類: [有効 または 無効]
+理由: [分類の根拠]
+信頼度: [0.0-1.0]"""
                             },
                             {
-                                "role": "user",
-                                "content": [
-                                    {
-                                        "type": "text",
-                                        "text": user_prompt
-                                    },
-                                    {
-                                        "type": "input_audio",
-                                        "input_audio": {
-                                            "data": audio_base64,
-                                            "format": audio_format
-                                        }
-                                    }
-                                ]
-                            }
-                        ],
-                        response_format={"type": "json_object"},
-                        max_tokens=1000,
-                        temperature=0.0
-                    )
-                    logger.info("Standard API call successful")
-                except Exception as e2:
-                    logger.error(f"Standard API also failed: {e2}")
-                    last_error = e2
-                    
-                    # 方法3: gpt-4oモデル名を試行
-                    try:
-                        logger.info("Trying gpt-4o model...")
-                        response = self.client.chat.completions.create(
-                            model="gpt-4o",
-                            modalities=["text"],
-                            messages=[
-                                {
-                                    "role": "system",
-                                    "content": system_prompt
-                                },
-                                {
-                                    "role": "user",
-                                    "content": [
-                                        {
-                                            "type": "text",
-                                            "text": user_prompt
-                                        },
-                                        {
-                                            "type": "input_audio",
-                                            "input_audio": {
-                                                "data": audio_base64,
-                                                "format": audio_format
-                                            }
-                                        }
-                                    ]
+                                "type": "input_audio",
+                                "input_audio": {
+                                    "data": audio_base64,
+                                    "format": audio_format
                                 }
-                            ],
-                            response_format={"type": "json_object"},
-                            max_tokens=1000,
-                            temperature=0.0
-                        )
-                        logger.info("gpt-4o model call successful")
-                    except Exception as e3:
-                        logger.error(f"gpt-4o model also failed: {e3}")
-                        last_error = e3
-                        raise Exception(f"All GPT-4o approaches failed. Last error: {e3}")
-            
-            if not response:
-                raise Exception(f"No successful API response. Last error: {last_error}")
+                            }
+                        ]
+                    }
+                ],
+                max_tokens=1000,
+                temperature=0.0
+            )
             
             # レスポンスを解析
             response_text = response.choices[0].message.content
@@ -213,44 +135,96 @@ class AudioTranscriber:
                     'error': 'GPT-4oから空のレスポンス'
                 }
             
+            # 自然言語レスポンスを解析
+            logger.info(f"GPT-4o raw response: {response_text[:200]}...")
+            
+            # レスポンスから情報を抽出
+            transcribed_text = ""
+            classification = "無効"
+            reason = "解析失敗"
+            confidence = 0.0
+            
             try:
-                result = json.loads(response_text)
+                # 転写文を抽出
+                if "転写文:" in response_text:
+                    transcribed_start = response_text.find("転写文:") + 4
+                    transcribed_end = response_text.find("分類:", transcribed_start)
+                    if transcribed_end == -1:
+                        transcribed_end = response_text.find("\n", transcribed_start)
+                    if transcribed_end == -1:
+                        transcribed_end = len(response_text)
+                    transcribed_text = response_text[transcribed_start:transcribed_end].strip()
                 
-                # 必要なキーが含まれているか検証
-                required_keys = ['transcribed_text', 'classification', 'reason', 'category', 'confidence']
-                missing_keys = [key for key in required_keys if key not in result]
+                # 分類を抽出
+                if "分類:" in response_text:
+                    classification_start = response_text.find("分類:") + 3
+                    classification_end = response_text.find("理由:", classification_start)
+                    if classification_end == -1:
+                        classification_end = response_text.find("\n", classification_start)
+                    if classification_end == -1:
+                        classification_end = len(response_text)
+                    classification_text = response_text[classification_start:classification_end].strip()
+                    
+                    if "有効" in classification_text:
+                        classification = "有効"
+                    elif "無効" in classification_text:
+                        classification = "無効"
                 
-                if missing_keys:
-                    logger.error(f"GPT-4o response missing required keys: {missing_keys}")
-                    raise ValueError(f"不完全なレスポンス: {missing_keys}")
+                # 理由を抽出
+                if "理由:" in response_text:
+                    reason_start = response_text.find("理由:") + 3
+                    reason_end = response_text.find("信頼度:", reason_start)
+                    if reason_end == -1:
+                        reason_end = response_text.find("\n", reason_start)
+                    if reason_end == -1:
+                        reason_end = len(response_text)
+                    reason = response_text[reason_start:reason_end].strip()
                 
-                # 有効な分類値かチェック
-                if result.get('classification') not in ['有効', '無効']:
-                    logger.error(f"Invalid classification value: {result.get('classification')}")
-                    raise ValueError("無効な分類値")
+                # 信頼度を抽出
+                if "信頼度:" in response_text:
+                    confidence_start = response_text.find("信頼度:") + 4
+                    confidence_text = response_text[confidence_start:confidence_start+10].strip()
+                    # 数値部分を抽出
+                    import re
+                    confidence_match = re.search(r'(\d+\.?\d*)', confidence_text)
+                    if confidence_match:
+                        confidence_val = float(confidence_match.group(1))
+                        # 1.0より大きい場合は％表示として扱う
+                        if confidence_val > 1.0:
+                            confidence = confidence_val / 100.0
+                        else:
+                            confidence = confidence_val
                 
                 logger.info(f"GPT-4o audio processing successful")
-                logger.info(f"Transcribed text: {result.get('transcribed_text', '')[:100]}...")
-                logger.info(f"Classification: {result.get('classification', '')} ({result.get('confidence', 0):.2f})")
+                logger.info(f"Transcribed text: {transcribed_text[:100]}...")
+                logger.info(f"Classification: {classification} (信頼度: {confidence:.2f})")
                 
                 return {
-                    'text': result.get('transcribed_text', ''),
+                    'text': transcribed_text,
                     'language': language,
-                    'classification': result.get('classification'),
-                    'reason': result.get('reason', ''),
-                    'category': result.get('category', ''),
-                    'confidence': float(result.get('confidence', 0.0)),
+                    'classification': classification,
+                    'reason': reason,
+                    'category': 'valid' if classification == '有効' else 'invalid',
+                    'confidence': confidence,
                     'error': None,
                     'method': 'gpt-4o-audio'
                 }
                 
-            except (json.JSONDecodeError, ValueError) as e:
-                logger.error(f"Failed to parse or validate GPT-4o response: {e}")
+            except Exception as e:
+                logger.error(f"Failed to parse GPT-4o natural language response: {e}")
                 logger.error(f"Response: {response_text}")
                 
-                # JSONパースまたは検証に失敗した場合、Whisperフォールバックを選択
-                logger.info("GPT-4o response invalid, will use Whisper fallback")
-                raise Exception(f"GPT-4o解析失敗: {str(e)}")  # これによりWhisperフォールバックが実行される
+                # 解析に失敗した場合でも転写文は保持
+                return {
+                    'text': response_text if response_text else '',
+                    'language': language,
+                    'classification': '無効',
+                    'reason': f'レスポンス解析エラー: {str(e)}',
+                    'category': 'error',
+                    'confidence': 0.0,
+                    'error': f'GPT-4o解析失敗: {str(e)}',
+                    'method': 'gpt-4o-audio'
+                }
                 
         except Exception as e:
             logger.error(f"GPT-4o audio processing failed: {str(e)}")
