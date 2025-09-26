@@ -98,7 +98,7 @@ def process_audio_files(uploaded_files):
                 audio_summary = f"Duration: {duration:.2f}s, RMS: {rms_energy:.4f}, Silence: {silence_ratio:.1%}"
                 if transcribed_text:
                     # Show more text (100 characters instead of 50)
-                    audio_summary += f", Text: {transcribed_text[:100]}{'...' if len(transcribed_text) > 100 else ''}"
+                    audio_summary += f", Text: {transcribed_text}"
                     if classification == '無効' and llm_analysis:
                         # Extract reason from LLM analysis (avoiding backslash in f-string)
                         reason_text = 'LLM分析済み'

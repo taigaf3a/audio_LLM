@@ -86,7 +86,7 @@ class LLMClassifier:
                         },
                         {
                             "role": "user",
-                            "content": self.classification_prompt.format(text=text[:1000])  # 長いテキストは切り詰める
+                            "content": self.classification_prompt.format(text=text)  # 完全なテキストを送信
                         }
                     ],
                     response_format={"type": "json_object"},
@@ -105,7 +105,7 @@ class LLMClassifier:
                         },
                         {
                             "role": "user",
-                            "content": self.classification_prompt.format(text=text[:1000])
+                            "content": self.classification_prompt.format(text=text)
                         }
                     ],
                     max_tokens=300,
@@ -225,7 +225,7 @@ class LLMClassifier:
             f"カテゴリー: {result['category']}",
             "",
             f"入力テキスト（{len(text)}文字）:",
-            f"'{text[:200]}{'...' if len(text) > 200 else ''}'"
+            f"'{text}'"
         ]
         
         return "\n".join(analysis)
