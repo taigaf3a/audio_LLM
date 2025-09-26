@@ -8,28 +8,28 @@ from audio_processor import AudioProcessor
 from classifier import AudioClassifier
 
 def main():
-    st.title("Audio File Processor & Classifier")
-    st.markdown("Upload multiple audio files to classify them and export results to CSV")
+    st.title("音声ファイル処理・分類システム")
+    st.markdown("複数の音声ファイルをアップロードして分類し、結果をCSVにエクスポートします")
     
     # Initialize session state
     if 'processed_files' not in st.session_state:
         st.session_state.processed_files = []
     
     # File upload section
-    st.header("Upload Audio Files")
+    st.header("音声ファイルのアップロード")
     uploaded_files = st.file_uploader(
-        "Choose audio files",
+        "音声ファイルを選択",
         type=['wav', 'mp3', 'flac', 'aac', 'm4a', 'ogg'],
         accept_multiple_files=True,
-        help="Supported formats: WAV, MP3, FLAC, AAC, M4A, OGG"
+        help="対応形式: WAV, MP3, FLAC, AAC, M4A, OGG"
     )
     
     # Processing section
     if uploaded_files:
-        st.header("Processing Results")
+        st.header("処理結果")
         
         # Process button
-        if st.button("Process Audio Files", type="primary"):
+        if st.button("音声ファイルを処理", type="primary"):
             process_audio_files(uploaded_files)
         
         # Display results if available
@@ -37,10 +37,10 @@ def main():
             display_results()
             
             # Export to CSV section
-            st.header("Export Results")
+            st.header("結果エクスポート")
             csv_data = create_csv_export()
             st.download_button(
-                label="Download CSV File",
+                label="CSVファイルをダウンロード",
                 data=csv_data,
                 file_name="audio_classification_results.csv",
                 mime="text/csv",
@@ -64,7 +64,7 @@ def process_audio_files(uploaded_files):
             # Update progress
             progress = (i + 1) / len(uploaded_files)
             progress_bar.progress(progress)
-            status_text.text(f"Processing: {uploaded_file.name}")
+            status_text.text(f"処理中: {uploaded_file.name}")
             
             # Save uploaded file to temporary location
             with tempfile.NamedTemporaryFile(delete=False, suffix=os.path.splitext(uploaded_file.name)[1]) as tmp_file:
@@ -98,12 +98,12 @@ def process_audio_files(uploaded_files):
                 audio_summary = ""
                 if transcribed_text:
                     # Show more text (100 characters instead of 50)
-                    audio_summary = f"Text: {transcribed_text}"
+                    audio_summary = f"テキスト: {transcribed_text}"
                     # LLM判定テキストは表示しない（ユーザーリクエスト）
                 elif transcription_error:
                     # Sanitize transcription error to prevent API key exposure
                     clean_error = _sanitize_error_message(transcription_error)
-                    audio_summary = f"Transcription: {clean_error}"
+                    audio_summary = f"転写: {clean_error}"
                 
                 # Store results
                 result = {
@@ -125,11 +125,11 @@ def process_audio_files(uploaded_files):
                 os.unlink(tmp_file_path)
                 
         except Exception as e:
-            st.error(f"Error processing {uploaded_file.name}: {str(e)}")
+            st.error(f"{uploaded_file.name} の処理中にエラーが発生しました: {str(e)}")
             # Add error result
             error_result = {
                 'filename': uploaded_file.name,
-                'audio_data': f"Error: {str(e)}",
+                'audio_data': f"エラー: {str(e)}",
                 'classification': '無効',
                 'duration': 0,
                 'rms_energy': 0,
@@ -138,7 +138,7 @@ def process_audio_files(uploaded_files):
             st.session_state.processed_files.append(error_result)
     
     progress_bar.progress(1.0)
-    status_text.text("Processing complete!")
+    status_text.text("処理完了！")
 
 def display_results():
     """Display processing results in a table format"""
@@ -152,18 +152,18 @@ def display_results():
     col1, col2, col3 = st.columns(3)
     
     with col1:
-        st.metric("Total Files", len(df))
+        st.metric("総ファイル数", len(df))
     
     with col2:
         valid_count = len(df[df['classification'] == '有効'])
-        st.metric("Valid Files", valid_count)
+        st.metric("有効ファイル数", valid_count)
     
     with col3:
         invalid_count = len(df[df['classification'] == '無効'])
-        st.metric("Invalid Files", invalid_count)
+        st.metric("無効ファイル数", invalid_count)
     
     # Display detailed results table
-    st.subheader("Detailed Results")
+    st.subheader("詳細結果")
     
     # Format the display DataFrame
     display_df = df[['filename', 'audio_data', 'classification']].copy()
