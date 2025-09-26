@@ -155,10 +155,11 @@ class AudioTranscriber:
             reason = "解析失敗"
             confidence = 0.0
             
+            import json
+            import re
+            
             try:
                 # JSONとして解析を試行
-                import json
-                import re
                 
                 # JSON部分を抽出（```json``` に囲まれている場合があるため）
                 json_match = re.search(r'```json\s*(\{.*?\})\s*```', response_text, re.DOTALL)
@@ -186,6 +187,22 @@ class AudioTranscriber:
                         classification = '有効'
                     else:
                         classification = '無効'
+                
+                # JSON解析成功時の処理
+                logger.info(f"GPT-4o audio processing successful")
+                logger.info(f"Transcribed text: {transcribed_text}")
+                logger.info(f"Classification: {classification} (信頼度: {confidence:.2f})")
+                
+                return {
+                    'text': transcribed_text,
+                    'language': language,
+                    'classification': classification,
+                    'reason': reason,
+                    'category': 'valid' if classification == '有効' else 'invalid',
+                    'confidence': confidence,
+                    'error': None,
+                    'method': 'gpt-4o-audio'
+                }
                         
             except json.JSONDecodeError as e:
                 logger.warning(f"JSON解析失敗、フォールバック解析を試行: {e}")
@@ -202,7 +219,7 @@ class AudioTranscriber:
                 elif "無効" in response_text:
                     classification = "無効"
                 
-                logger.info(f"GPT-4o audio processing successful")
+                logger.info(f"GPT-4o フォールバック解析成功")
                 logger.info(f"Transcribed text: {transcribed_text}")
                 logger.info(f"Classification: {classification} (信頼度: {confidence:.2f})")
                 
@@ -214,7 +231,7 @@ class AudioTranscriber:
                     'category': 'valid' if classification == '有効' else 'invalid',
                     'confidence': confidence,
                     'error': None,
-                    'method': 'gpt-4o-audio'
+                    'method': 'gpt-4o-audio-fallback'
                 }
                 
             except Exception as e:
