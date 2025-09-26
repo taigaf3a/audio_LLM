@@ -95,10 +95,10 @@ def process_audio_files(uploaded_files):
                 llm_analysis = classification_result.get('llm_analysis', '')
                 
                 # Create audio data summary with transcription info
-                audio_summary = f"Duration: {duration:.2f}s, RMS: {rms_energy:.4f}, Silence: {silence_ratio:.1%}"
+                audio_summary = ""
                 if transcribed_text:
                     # Show more text (100 characters instead of 50)
-                    audio_summary += f", Text: {transcribed_text}"
+                    audio_summary = f"Text: {transcribed_text}"
                     if classification == '無効' and llm_analysis:
                         # Extract reason from LLM analysis (avoiding backslash in f-string)
                         reason_text = 'LLM分析済み'
@@ -115,7 +115,7 @@ def process_audio_files(uploaded_files):
                 elif transcription_error:
                     # Sanitize transcription error to prevent API key exposure
                     clean_error = _sanitize_error_message(transcription_error)
-                    audio_summary += f", Transcription: {clean_error}"
+                    audio_summary = f"Transcription: {clean_error}"
                 
                 # Store results
                 result = {
