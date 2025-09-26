@@ -99,19 +99,7 @@ def process_audio_files(uploaded_files):
                 if transcribed_text:
                     # Show more text (100 characters instead of 50)
                     audio_summary = f"Text: {transcribed_text}"
-                    if classification == '無効' and llm_analysis:
-                        # Extract reason from LLM analysis (avoiding backslash in f-string)
-                        reason_text = 'LLM分析済み'
-                        if '理由: ' in llm_analysis:
-                            try:
-                                reason_parts = llm_analysis.split('理由: ')
-                                if len(reason_parts) > 1:
-                                    newline_char = '\n'  # Define newline separately
-                                    reason_line = reason_parts[1].split(newline_char)[0]
-                                    reason_text = reason_line
-                            except (IndexError, AttributeError):
-                                pass
-                        audio_summary += f", LLM判定: {reason_text}"
+                    # LLM判定テキストは表示しない（ユーザーリクエスト）
                 elif transcription_error:
                     # Sanitize transcription error to prevent API key exposure
                     clean_error = _sanitize_error_message(transcription_error)
