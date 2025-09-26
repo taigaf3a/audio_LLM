@@ -1,8 +1,10 @@
 import os
 import tempfile
+import base64
 from openai import OpenAI
 import logging
 from pydub import AudioSegment
+import json
 
 # Setup logging
 logging.basicConfig(level=logging.INFO)
@@ -18,12 +20,166 @@ class AudioTranscriber:
         
         self.client = OpenAI(api_key=self.api_key)
         
-        # Supported audio formats for Whisper
+        # Supported audio formats
         self.supported_formats = ['.mp3', '.mp4', '.mpeg', '.mpga', '.m4a', '.wav', '.webm']
+        
+        # GPT-4o audio model preference
+        self.use_gpt4o_audio = True
     
+    def transcribe_with_gpt4o_audio(self, audio_file_path, language="ja"):
+        """
+        GPT-4o音声入力機能を使って直接音声を処理し、転写と分類を同時実行
+        
+        Args:
+            audio_file_path: 音声ファイルのパス
+            language: 言語コード
+            
+        Returns:
+            dict: 転写結果と分類結果を含む
+        """
+        try:
+            logger.info(f"Using GPT-4o audio processing for: {audio_file_path}")
+            
+            # 音声ファイルをbase64エンコード
+            with open(audio_file_path, 'rb') as audio_file:
+                audio_data = audio_file.read()
+                audio_base64 = base64.b64encode(audio_data).decode('utf-8')
+            
+            # GPT-4oプロンプト（転写と分類を同時に実行）
+            system_prompt = """
+あなたは音声の内容を正確に転写し、同時に以下の基準で分類する専門家です。
+
+【無効とする基準】
+1. 無言・無音（意味のあるテキストがない、短すぎる、意味不明）
+2. 行政機関との間違い（市役所、区役所、公的手続き等に関する内容）
+   ※注意：民間企業のサービス（「〜センター」「〜サービス」「〜回収」等）は行政機関ではありません
+3. 危険物の回収依頼（化学物質、有害物質、爆発物等の危険な物質の処理依頼）
+4. 買取のみの依頼（売却、査定、価格確認のみで、他のサービスを求めていない）
+
+【重要な判定ガイドライン】
+- 「日本〜センター」「〜回収センター」「〜サービス」等は通常民間企業です
+- 行政機関は「市役所」「区役所」「県庁」「〜課」「〜部」等の公的機関のみです
+- 一般的なサービス依頼（見積もり、相談、予約等）は「有効」です
+
+以下のJSON形式で回答してください：
+{
+    "transcribed_text": "音声の正確な転写テキスト",
+    "classification": "有効" または "無効",
+    "reason": "判定理由を日本語で簡潔に説明",
+    "category": "該当する場合のカテゴリ（silence/administrative/hazardous/purchase_only/valid）",
+    "confidence": 0.0-1.0の信頼度スコア
+}
+"""
+            
+            user_prompt = "この音声の内容を正確に転写し、上記の基準に基づいて分類してください。不用品回収業者と顧客の電話会話です。"
+            
+            # 音声ファイル形式を検出
+            file_ext = os.path.splitext(audio_file_path)[1].lower()
+            audio_format = "mp3"  # デフォルト
+            if file_ext in ['.wav']:
+                audio_format = "wav"
+            elif file_ext in ['.m4a']:
+                audio_format = "m4a"
+            elif file_ext in ['.webm']:
+                audio_format = "webm"
+            
+            # GPT-4o音声入力APIを呼び出し（正しい形式）
+            response = self.client.chat.completions.create(
+                model="gpt-4o-audio-preview",
+                modalities=["text"],  # テキスト出力のみ
+                messages=[
+                    {
+                        "role": "system",
+                        "content": system_prompt
+                    },
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": user_prompt
+                            },
+                            {
+                                "type": "input_audio",
+                                "input_audio": {
+                                    "data": audio_base64,
+                                    "format": audio_format
+                                }
+                            }
+                        ]
+                    }
+                ],
+                response_format={"type": "json_object"},  # JSON形式を強制
+                max_tokens=1000,
+                temperature=0.0
+            )
+            
+            # レスポンスを解析
+            response_text = response.choices[0].message.content
+            
+            if not response_text:
+                logger.error("Empty response from GPT-4o audio")
+                return {
+                    'text': '',
+                    'language': language,
+                    'error': 'GPT-4oから空のレスポンス'
+                }
+            
+            try:
+                result = json.loads(response_text)
+                
+                # 必要なキーが含まれているか検証
+                required_keys = ['transcribed_text', 'classification', 'reason', 'category', 'confidence']
+                missing_keys = [key for key in required_keys if key not in result]
+                
+                if missing_keys:
+                    logger.error(f"GPT-4o response missing required keys: {missing_keys}")
+                    raise ValueError(f"不完全なレスポンス: {missing_keys}")
+                
+                # 有効な分類値かチェック
+                if result.get('classification') not in ['有効', '無効']:
+                    logger.error(f"Invalid classification value: {result.get('classification')}")
+                    raise ValueError("無効な分類値")
+                
+                logger.info(f"GPT-4o audio processing successful")
+                logger.info(f"Transcribed text: {result.get('transcribed_text', '')[:100]}...")
+                logger.info(f"Classification: {result.get('classification', '')} ({result.get('confidence', 0):.2f})")
+                
+                return {
+                    'text': result.get('transcribed_text', ''),
+                    'language': language,
+                    'classification': result.get('classification'),
+                    'reason': result.get('reason', ''),
+                    'category': result.get('category', ''),
+                    'confidence': float(result.get('confidence', 0.0)),
+                    'error': None,
+                    'method': 'gpt-4o-audio'
+                }
+                
+            except (json.JSONDecodeError, ValueError) as e:
+                logger.error(f"Failed to parse or validate GPT-4o response: {e}")
+                logger.error(f"Response: {response_text}")
+                
+                # JSONパースまたは検証に失敗した場合、Whisperフォールバックを選択
+                logger.info("GPT-4o response invalid, will use Whisper fallback")
+                raise Exception(f"GPT-4o解析失敗: {str(e)}")  # これによりWhisperフォールバックが実行される
+                
+        except Exception as e:
+            logger.error(f"GPT-4o audio processing failed: {str(e)}")
+            return {
+                'text': '',
+                'language': language,
+                'classification': '無効',
+                'reason': f'音声処理エラー: {str(e)}',
+                'category': 'silence',
+                'confidence': 0.0,
+                'error': f'GPT-4o音声エラー: {str(e)}',
+                'method': 'gpt-4o-audio'
+            }
+
     def transcribe_audio(self, audio_file_path, language="ja"):
         """
-        Transcribe audio file to text using OpenAI Whisper
+        Transcribe audio file using GPT-4o audio input (preferred) or fallback to Whisper
         
         Args:
             audio_file_path: Path to the audio file
@@ -31,6 +187,24 @@ class AudioTranscriber:
             
         Returns:
             dict: Contains 'text' and 'language' fields
+        """
+        # 優先的にGPT-4o音声入力を使用
+        if self.use_gpt4o_audio:
+            try:
+                result = self.transcribe_with_gpt4o_audio(audio_file_path, language)
+                if result and not result.get('error'):
+                    return result
+                else:
+                    logger.warning("GPT-4o audio failed, falling back to Whisper")
+            except Exception as e:
+                logger.warning(f"GPT-4o audio failed: {e}, falling back to Whisper")
+        
+        # Whisperフォールバック
+        return self._transcribe_with_whisper(audio_file_path, language)
+    
+    def _transcribe_with_whisper(self, audio_file_path, language="ja"):
+        """
+        Whisperを使った従来の転写方法（フォールバック用）
         """
         try:
             # Check file size (Whisper has a 25MB limit)

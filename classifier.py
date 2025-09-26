@@ -270,7 +270,7 @@ class AudioClassifier:
     
     def get_transcription_and_classify(self, filename, audio_data, sample_rate, silence_ratio, temp_file_path=None):
         """
-        Get transcription and perform enhanced classification
+        Get transcription and perform enhanced classification using GPT-4o audio input (preferred) or fallback methods
         
         Args:
             filename: Original filename
@@ -284,6 +284,8 @@ class AudioClassifier:
         """
         transcribed_text = ""
         transcription_error = None
+        classification = "無効"
+        llm_analysis = ""
         
         # Perform transcription if enabled and file path available
         if self.transcription_enabled and self.transcriber and temp_file_path:
@@ -295,11 +297,31 @@ class AudioClassifier:
                 else:
                     transcribed_text = transcription_result.get('text', '')
                     
+                    # GPT-4o音声入力の場合、分類結果も含まれている
+                    if transcription_result.get('method') == 'gpt-4o-audio':
+                        classification = transcription_result.get('classification')
+                        reason = transcription_result.get('reason', '分類結果なし')
+                        confidence = transcription_result.get('confidence', 0.0)
+                        
+                        # 有効な分類結果がある場合のみ早期リターン
+                        if classification and classification in ['有効', '無効'] and transcribed_text:
+                            llm_analysis = f"信頼度: {confidence:.1%}, 理由: {reason}"
+                            logger.info(f"GPT-4o integrated processing: {classification} (信頼度: {confidence:.2f}, 理由: {reason})")
+                            
+                            return {
+                                'classification': classification,
+                                'transcribed_text': transcribed_text,
+                                'transcription_error': transcription_error,
+                                'llm_analysis': llm_analysis
+                            }
+                        else:
+                            logger.warning(f"GPT-4o result incomplete (classification: {classification}, text_length: {len(transcribed_text)}), using fallback")
+                    
             except Exception as e:
                 logger.error(f"Transcription failed: {str(e)}")
                 transcription_error = f"音声認識エラー: {str(e)}"
         
-        # Perform classification with transcription
+        # Whisperまたは従来の分類方法（フォールバック）
         classification = self.classify_audio(
             filename=filename,
             audio_data=audio_data,
@@ -309,7 +331,6 @@ class AudioClassifier:
         )
         
         # Get detailed LLM analysis if available
-        llm_analysis = ""
         if transcribed_text and classification == '無効':
             try:
                 llm_analysis = self.llm_classifier.get_detailed_analysis(transcribed_text)
